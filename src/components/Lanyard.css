@@ -30,3 +30,11 @@
     transition: none;
   }
 }
+
+/* MOBILE — EXTENDED ID CARD MOVEMENT */
+@media (max-width: 600px) {
+  .lanyard {
+    height: 700px;
+    overflow: visible;
+  }
+}

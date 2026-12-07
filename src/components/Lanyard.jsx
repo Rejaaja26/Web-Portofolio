@@ -765,9 +765,38 @@ const Lanyard = ({
     const container = containerRef.current;
     if (!container) return undefined;
 
+    const compactScreenQuery = window.matchMedia('(max-width: 1024px), (pointer: coarse)');
+    const deviceMemory = navigator.deviceMemory || 4;
+    const hardwareConcurrency = navigator.hardwareConcurrency || 4;
+    let compactDevice = false;
+    let pixelBudget = 5000000;
+    let maxPixelRatio = 2;
+    let targetFrameInterval = 0;
+    const updateRenderProfile = () => {
+      const pixels = window.innerWidth * window.innerHeight * Math.pow(
+        Math.min(window.devicePixelRatio || 1, 2),
+        2
+      );
+      const limited = compactScreenQuery.matches
+        || deviceMemory <= 4
+        || hardwareConcurrency <= 4
+        || pixels >= 4000000;
+      compactDevice = compactScreenQuery.matches || deviceMemory <= 4 || hardwareConcurrency <= 4;
+      pixelBudget = compactDevice
+        ? deviceMemory <= 4 || hardwareConcurrency <= 4 ? 1800000 : 2800000
+        : limited ? 3500000 : 5000000;
+      maxPixelRatio = compactDevice ? 1.5 : 2;
+      targetFrameInterval = limited ? 1000 / 30 : 0;
+    };
+    updateRenderProfile();
+
     let renderer;
     try {
-      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+      renderer = new THREE.WebGLRenderer({
+        antialias: !compactDevice && deviceMemory > 4 && hardwareConcurrency > 4,
+        alpha: true,
+        powerPreference: 'high-performance'
+      });
     } catch {
       return undefined;
     }
@@ -780,7 +809,7 @@ const Lanyard = ({
     canvas.setAttribute('aria-hidden', 'true');
     container.appendChild(canvas);
 
-    const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+    const anisotropy = Math.min(compactDevice ? 4 : 8, renderer.capabilities.getMaxAnisotropy());
     const scene = new THREE.Scene();
     const environment = buildEnvironment(renderer);
     scene.environment = environment.texture;
@@ -886,6 +915,12 @@ const Lanyard = ({
     let press = null;
     let imageToken = 0;
     const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+    const renderBleed = () => ({
+      top: RENDER_BLEED.top,
+      right: RENDER_BLEED.right,
+      bottom: window.matchMedia('(max-width: 600px)').matches ? 630 : 42.3,
+      left: 0
+    });
 
     const paintFaces = () => {
       const s = settingsRef.current;
@@ -923,10 +958,11 @@ const Lanyard = ({
       const minimumWidth = layout.width / 0.72;
       if (viewHeight * aspect < minimumWidth) viewHeight = minimumWidth / aspect;
       const viewWidth = viewHeight * aspect;
-      const renderWidth = view.width + RENDER_BLEED.right;
-      const renderHeight = view.height + RENDER_BLEED.top;
-      const cameraOffsetX = (RENDER_BLEED.right * viewHeight) / (2 * view.height);
-      const cameraOffsetY = (RENDER_BLEED.top * viewHeight) / (2 * view.height);
+      const bleed = renderBleed();
+      const renderWidth = view.width + bleed.left + bleed.right;
+      const renderHeight = view.height + bleed.top + bleed.bottom;
+      const cameraOffsetX = ((bleed.right - bleed.left) * viewHeight) / (2 * view.height);
+      const cameraOffsetY = ((bleed.top - bleed.bottom) * viewHeight) / (2 * view.height);
       camera.aspect = renderWidth / renderHeight;
       camera.fov = (2 * Math.atan((renderHeight / view.height) * Math.tan((FOV * Math.PI) / 360)) * 180) / Math.PI;
       camera.position.set(cameraOffsetX, cameraOffsetY, viewHeight / 2 / Math.tan((FOV * Math.PI) / 360));
@@ -1142,6 +1178,10 @@ const Lanyard = ({
     const tick = now => {
       raf = 0;
       if (!alive) return;
+      if (targetFrameInterval && now - last < targetFrameInterval) {
+        raf = requestAnimationFrame(tick);
+        return;
+      }
       const dt = Math.min(1 / 30, Math.max(1 / 240, (now - last) / 1000));
       last = now;
       time += dt;
@@ -1255,14 +1295,21 @@ const Lanyard = ({
     canvas.addEventListener('touchstart', onTouchStart, { passive: false });
 
     const resize = () => {
+      updateRenderProfile();
       view.width = Math.max(1, container.clientWidth);
       view.height = Math.max(1, container.clientHeight);
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-      const renderWidth = view.width + RENDER_BLEED.right;
-      const renderHeight = view.height + RENDER_BLEED.top;
+      const bleed = renderBleed();
+      const renderWidth = view.width + bleed.left + bleed.right;
+      const renderHeight = view.height + bleed.top + bleed.bottom;
+      const pixelRatio = Math.min(
+        window.devicePixelRatio || 1,
+        maxPixelRatio,
+        Math.sqrt(pixelBudget / (renderWidth * renderHeight))
+      );
+      renderer.setPixelRatio(pixelRatio);
       canvas.style.position = 'absolute';
-      canvas.style.left = '0';
-      canvas.style.top = `-${RENDER_BLEED.top}px`;
+      canvas.style.left = `-${bleed.left}px`;
+      canvas.style.top = `-${bleed.top}px`;
       canvas.style.width = `${renderWidth}px`;
       canvas.style.height = `${renderHeight}px`;
       renderer.setSize(renderWidth, renderHeight, false);
@@ -1272,6 +1319,7 @@ const Lanyard = ({
 
     const resizeObserver = new ResizeObserver(resize);
     resizeObserver.observe(container);
+    window.addEventListener('resize', resize, { passive: true });
     const intersectionObserver = new IntersectionObserver(([entry]) => {
       visible = entry.isIntersecting;
       if (visible) start();
@@ -1290,6 +1338,7 @@ const Lanyard = ({
       cancelAnimationFrame(raf);
       applyRef.current = null;
       resizeObserver.disconnect();
+      window.removeEventListener('resize', resize);
       intersectionObserver.disconnect();
       document.removeEventListener('visibilitychange', onVisibility);
       canvas.removeEventListener('pointerdown', onPointerDown);
