@@ -439,12 +439,14 @@ const paintFace = (canvas, image, color, fit) => {
 };
 
 const paintStrap = (canvas, image, color) => {
-  const across = 192;
+  const across = 1080;
   const along = image ? Math.max(64, Math.round((image.width / image.height) * across)) : across * 2;
   canvas.width = across;
   canvas.height = along;
   const ctx = canvas.getContext('2d');
   if (!ctx) return along / across;
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
   ctx.fillStyle = toCss(color);
   ctx.fillRect(0, 0, across, along);
   if (image) {
