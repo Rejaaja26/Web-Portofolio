@@ -28,7 +28,7 @@ const RING_RADIUS = 0.095;
 const RING_TUBE = 0.0135;
 const EYELET_RADIUS = 0.036;
 const CLAMP_BODY = 0.15;
-const FACE_WIDTH = 1024;
+const FACE_WIDTH = 1080;
 
 const FINISHES = {
   glossy: { roughness: 0.42, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.06, foil: 0, anisotropy: 0 },
@@ -431,6 +431,8 @@ const drawFitted = (ctx, image, width, height, fit) => {
 const paintFace = (canvas, image, color, fit) => {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
   ctx.fillStyle = toCss(color);
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   if (image) drawFitted(ctx, image, canvas.width, canvas.height, fit);
@@ -786,7 +788,10 @@ const Lanyard = ({
         ? deviceMemory <= 4 || hardwareConcurrency <= 4 ? 1800000 : 2800000
         : limited ? 3500000 : 5000000;
       maxPixelRatio = compactDevice ? 1.5 : 2;
-      targetFrameInterval = limited ? 1000 / 30 : 0;
+      const throttleFrames = (
+        compactDevice && (deviceMemory <= 4 || hardwareConcurrency <= 4)
+      ) || pixels >= 4000000;
+      targetFrameInterval = throttleFrames ? 1000 / 30 : 0;
     };
     updateRenderProfile();
 
@@ -1145,6 +1150,27 @@ const Lanyard = ({
       cardGroup.position.copy(sim.body.position);
       cardGroup.quaternion.copy(sim.body.quaternion);
       updateBand();
+      if (compactDevice) {
+        const rect = canvas.getBoundingClientRect();
+        const left = Math.max(0, rect.left);
+        const top = Math.max(0, rect.top);
+        const right = Math.min(document.documentElement.clientWidth, rect.right);
+        const bottom = Math.min(document.documentElement.clientHeight, rect.bottom);
+        if (right <= left || bottom <= top) return;
+        const pixelRatio = renderer.getPixelRatio();
+        const scaleX = canvas.width / (rect.width * pixelRatio);
+        const scaleY = canvas.height / (rect.height * pixelRatio);
+        const logicalHeight = canvas.height / pixelRatio;
+        renderer.setScissorTest(true);
+        renderer.setScissor(
+          Math.floor((left - rect.left) * scaleX),
+          Math.floor(logicalHeight - (bottom - rect.top) * scaleY),
+          Math.ceil((right - left) * scaleX),
+          Math.ceil((bottom - top) * scaleY)
+        );
+      } else {
+        renderer.setScissorTest(false);
+      }
       renderer.render(scene, camera);
     };
 
